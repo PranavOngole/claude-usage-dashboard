@@ -181,7 +181,7 @@ def main():
 
     for ts, model, usage, chars, final in records:
         try:
-            when = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone()
+            when = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(pricing.DAY_ZONE)
         except ValueError:
             continue
         cc = usage.get("cache_creation") or {}

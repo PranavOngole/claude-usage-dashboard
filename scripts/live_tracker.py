@@ -69,8 +69,7 @@ class _BaseLiveTracker:
 
     def _list_files(self):
         day_start = (
-            datetime.now()
-            .astimezone()
+            datetime.now(pricing.DAY_ZONE)
             .replace(hour=0, minute=0, second=0, microsecond=0)
             .timestamp()
         )
@@ -117,7 +116,7 @@ class _BaseLiveTracker:
             if not ts or not usage:
                 continue
             try:
-                when = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone()
+                when = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(pricing.DAY_ZONE)
             except ValueError:
                 continue
             if when.date().isoformat() != self._day:
@@ -145,7 +144,7 @@ class _BaseLiveTracker:
     def snapshot(self):
         with self._lock:
             now = time.time()
-            today = datetime.now().astimezone().date().isoformat()
+            today = datetime.now(pricing.DAY_ZONE).date().isoformat()
             if today != self._day:
                 self._reset_day(today)
             if now - self._last_listing > LISTING_INTERVAL:

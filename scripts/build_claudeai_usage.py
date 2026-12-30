@@ -77,7 +77,7 @@ def load_conversations(path):
 
 def parse_when(s):
     try:
-        return datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone()
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(pricing.DAY_ZONE)
     except (ValueError, AttributeError, TypeError):
         return None
 

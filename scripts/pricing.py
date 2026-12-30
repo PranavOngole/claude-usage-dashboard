@@ -10,6 +10,12 @@ late) does reach it on the next build.
 
 import json
 from pathlib import Path
+from zoneinfo import ZoneInfo
+
+# Usage is grouped into days in ONE fixed zone, never the Mac's current one.
+# Builders keep the larger count per day, so when the Mac moved to India time
+# usage shifted dates and was counted twice (about $8.4K, found 2026-12-30).
+DAY_ZONE = ZoneInfo("America/Chicago")
 
 PRICING_PATH = Path(__file__).resolve().parent.parent / "data" / "pricing.json"
 
@@ -67,7 +73,7 @@ def _cache_read_mult(day, model):
     return best[1] if best else _cfg["cache_read_multiplier"]
 
 
-def cost_for(day, model, uncached, cache_read, cc_5m, cc_1h, output):
+def cost_for(day, model, uncached, cache_read, cc_5m, cc_1h, output, long=None):
     """Estimated cost in dollars for one day/model bucket; None if the model
     has no published rate (the page falls back to its own estimate)."""
     r = _rates_for(day, model)
@@ -80,8 +86,25 @@ def cost_for(day, model, uncached, cache_read, cc_5m, cc_1h, output):
         + cc_5m * inp * _cfg["cache_write_5m_multiplier"]
         + cc_1h * inp * _cfg["cache_write_1h_multiplier"]
         + output * out
-    ) / 1e6
+    )
+    cost += _long_context_extra(model, inp, out, _cache_read_mult(day, model), long)
+    cost /= 1e6
     return round(cost, 6)
+
+
+def _long_context_extra(model, inp, out, read_mult, long):
+    """OpenAI bills a whole request at higher rates once its input passes the
+    threshold. `long` holds the tokens of those requests (already included in
+    the totals), so only the premium is added here."""
+    cfg = _cfg.get("long_context")
+    if not long or not cfg or model in cfg["exclude"]:
+        return 0
+    if not model.startswith(tuple(cfg["models"])):
+        return 0
+    inputs = (long.get("uncached_input_tokens") or 0) * inp
+    inputs += (long.get("cache_read_input_tokens") or 0) * inp * read_mult
+    return (inputs * (cfg["input_multiplier"] - 1)
+            + (long.get("output_tokens") or 0) * out * (cfg["output_multiplier"] - 1))
 
 
 def stamp_bucket(bucket):
@@ -100,5 +123,6 @@ def stamp_bucket(bucket):
             cc.get("ephemeral_5m_input_tokens") or 0,
             cc.get("ephemeral_1h_input_tokens") or 0,
             r.get("output_tokens") or 0,
+            r.get("long_context"),
         )
     return bucket

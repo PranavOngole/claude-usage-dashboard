@@ -1257,7 +1257,8 @@ function monthLabelShort(key) {
 }
 
 function localDateKey(d) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  // Same fixed zone the builders group days in (scripts/pricing.py DAY_ZONE).
+  return d.toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
 }
 
 function aggregateByMonth(rows) {

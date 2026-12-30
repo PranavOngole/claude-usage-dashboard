@@ -126,7 +126,7 @@ def main():
     records = 0
     for ts, model, last in iter_usage():
         try:
-            when = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone()
+            when = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(pricing.DAY_ZONE)
         except ValueError:
             continue
         inp = last.get("input_tokens") or 0
@@ -135,6 +135,10 @@ def main():
         b["uncached"] += max(inp - cached, 0)
         b["cache_read"] += cached
         b["output"] += last.get("output_tokens") or 0
+        if inp > pricing._cfg["long_context"]["threshold"]:
+            b["long_uncached"] += max(inp - cached, 0)
+            b["long_cache_read"] += cached
+            b["long_output"] += last.get("output_tokens") or 0
         records += 1
 
     data = []
@@ -142,7 +146,7 @@ def main():
         results = []
         for model in sorted(days[day]):
             b = days[day][model]
-            results.append({
+            row = {
                 "model": model,
                 "uncached_input_tokens": b["uncached"],
                 "cache_read_input_tokens": b["cache_read"],
@@ -151,7 +155,14 @@ def main():
                     "ephemeral_5m_input_tokens": 0,
                 },
                 "output_tokens": b["output"],
-            })
+            }
+            if b["long_uncached"] or b["long_cache_read"] or b["long_output"]:
+                row["long_context"] = {
+                    "uncached_input_tokens": b["long_uncached"],
+                    "cache_read_input_tokens": b["long_cache_read"],
+                    "output_tokens": b["long_output"],
+                }
+            results.append(row)
         data.append({"starting_at": f"{day}T00:00:00Z", "results": results})
 
     data = merge_with_published(data)

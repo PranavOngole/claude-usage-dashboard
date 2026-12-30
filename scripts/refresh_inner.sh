@@ -9,18 +9,17 @@ cd "$(dirname "$0")/.."
 # conflict left markers in subscription_usage.json and the build published
 # a bare recount that erased 13 days. These files are derived (each build
 # merges a fresh recount into the committed copy), so start from HEAD.
-git checkout HEAD -- data/subscription_usage.json data/claudeai_usage.json data/codex_usage.json
+git checkout HEAD -- data/subscription_usage.json data/codex_usage.json
 
 python3 scripts/build_subscription_usage.py
-python3 scripts/build_claudeai_usage.py
 python3 scripts/build_codex_usage.py
 
-if git diff --quiet -- data/subscription_usage.json data/claudeai_usage.json data/codex_usage.json \
-   && [ -z "$(git status --porcelain -- data/claudeai_usage.json data/codex_usage.json)" ]; then
+if git diff --quiet -- data/subscription_usage.json data/codex_usage.json \
+   && [ -z "$(git status --porcelain -- data/codex_usage.json)" ]; then
   echo "No changes to commit"
   exit 0
 fi
 
-git add data/subscription_usage.json data/claudeai_usage.json data/codex_usage.json
+git add data/subscription_usage.json data/codex_usage.json
 git commit -m "chore: update usage data $(date +%Y-%m-%d)"
 git push origin main

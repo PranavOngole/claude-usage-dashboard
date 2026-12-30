@@ -321,7 +321,6 @@
       <div class="source-tabs" id="source-tabs">
         <button data-source="subscription" class="active">Claude Code</button>
         <button data-source="codex">Codex</button>
-        <button data-source="api">API</button>
         <button data-source="combined">Combined</button>
       </div>
       <button class="refresh-btn" id="refresh-btn" title="On this Mac: rebuild the data and republish. Elsewhere: reload the latest published data" aria-label="Refresh data">
@@ -529,22 +528,6 @@ const SOURCES = {
         on your Mac to generate and push it.
       </p>`,
   },
-  api: {
-    file: 'data/usage.json',
-    label: 'API',
-    emptyHtml: `
-      <h2>No API usage data yet</h2>
-      <p>
-        This view reads <code>data/usage.json</code>, which the daily GitHub Actions
-        workflow fills from Anthropic's usage and cost reports.
-      </p>
-      <p style="margin-top:12px">
-        It needs an <strong>Admin API key</strong> (<code>sk-ant-admin01-...</code>) set as the
-        <code>ANTHROPIC_ADMIN_KEY</code> repo secret. Admin keys exist only for organization
-        accounts: set one up at platform.claude.com/settings/organization, then create the key
-        at platform.claude.com/settings/admin-keys.
-      </p>`,
-  },
   combined: {
     file: 'data/subscription_usage.json',
     label: 'Combined',
@@ -642,7 +625,6 @@ function parseData(raw) {
         // effect on this day (data/pricing.json). Rate changes never
         // re-price stamped history.
         estCost:     (typeof r.est_cost === 'number') ? r.est_cost : null,
-        costBasis:   r.cost_basis || null,  // API tab: 'billed' or 'list_price'
       };
 
       if (!byDate[date]) byDate[date] = {};
@@ -692,7 +674,7 @@ function renderStats(raw) {
     <div class="stat"><div class="label">Total Tokens</div><div class="val">${fmt(totalAll)}</div></div>
     <div class="stat"><div class="label">Input</div><div class="val">${fmt(totalIn)}</div></div>
     <div class="stat"><div class="label">Output</div><div class="val">${fmt(totalOut)}</div></div>
-    <div class="stat"><div class="label">${source === 'api' ? 'Billed API Cost' : 'Est. API Cost'}</div><div class="val">${fmtUSD(totalCost)}</div></div>
+    <div class="stat"><div class="label">Est. API Cost</div><div class="val">${fmtUSD(totalCost)}</div></div>
     <div class="stat"><div class="label">Models</div><div class="val">${summary.models.length}</div></div>
     <div class="stat"><div class="label">Days</div><div class="val">${summary.dates.length}</div></div>
   `;
@@ -1450,16 +1432,6 @@ function setRatesNote(html) {
 }
 
 function renderRatesNote() {
-  if (source === 'api') {
-    // scripts/fetch_usage.py marks each row billed or list_price.
-    const estimated = summary.dates.flatMap(d => Object.values(summary.byDate[d])).filter(r => r.costBasis === 'list_price').length;
-    setRatesNote(
-      `Costs are what Anthropic billed, from the Admin API cost report (so fast mode, batch, data residency and web search are included), by UTC day; tokens come from the usage report. ` +
-      `Charges that are not tokens (web_search, code_execution, session_usage) show as their own rows.` +
-      (estimated ? ` ${estimated} day/model row(s) are not in the cost report yet and use list prices until the next fetch.` : '')
-    );
-    return;
-  }
   const used = summary.models.map(m => {
     const p = priceFor(m);
     return p ? `${m}: $${p.inp} in / $${p.out} out` : `${m}: rate unknown`;
@@ -1576,14 +1548,9 @@ async function fetchTimeout(url, ms, opts = {}) {
   finally { clearTimeout(t); }
 }
 
-// Returns 'rebuilt', 'skipped' (API source has nothing local to rebuild),
-// 'unreachable' (this browser could not reach the helper), or 'failed'
+// Returns 'rebuilt', 'unreachable' (this browser could not reach the helper), or 'failed'
 // (helper reached but the rebuild errored).
 async function rebuildViaHelper() {
-  // The API view is fed by a GitHub Action, not local files; nothing to
-  // rebuild on this Mac.
-  if (source === 'api') return 'skipped';
-
   // targetAddressSpace exempts the http:// loopback call from Chrome's
   // mixed-content blocking and routes it through the Local Network Access
   // permission instead. Browsers that don't know the option ignore it.
@@ -1663,9 +1630,6 @@ async function loadSource() {
   let updatedText = raw.fetched_at
     ? `${SOURCES[source].label} usage. Last updated: ${new Date(raw.fetched_at).toLocaleString()}`
     : `${SOURCES[source].label} usage`;
-  if (raw.estimated) {
-    updatedText += ` (estimated from ${raw.export_name || 'chat export'})`;
-  }
   document.getElementById('updated').textContent = updatedText;
 
   renderStats(raw);
@@ -1676,7 +1640,7 @@ async function loadSource() {
 // ---- Init ----
 
 function init() {
-  // Source switching (Claude Code vs API vs Combined, etc.)
+  // Source switching (Claude Code, Codex, Combined)
   document.getElementById('source-tabs').addEventListener('click', e => {
     const btn = e.target.closest('button[data-source]');
     if (!btn || btn.dataset.source === source) return;

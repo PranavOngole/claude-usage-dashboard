@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>AI Token Usage Dashboard</title>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
   <style>
     :root {
       color-scheme: light dark;
@@ -444,11 +444,31 @@ function theme() {
 // carries the rate in effect on its day.
 let prices = { rates: {}, cacheRead: 0.1, cacheOverrides: {}, write5m: 1.25, write1h: 2 };
 
+// Data files are kept in memory, so switching tabs draws at once. The refresh
+// button and local auto-refresh clear this; it also expires after 5 minutes.
+const DATA_TTL = 5 * 60 * 1000;
+const dataCache = new Map();
+
+function getJSON(file) {
+  const hit = dataCache.get(file);
+  if (hit && Date.now() - hit.at < DATA_TTL) return hit.promise;
+  // Cache-bust so a real download is never a stale CDN/browser copy.
+  const promise = fetch(`${file}?t=${Date.now()}`).then(r => {
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return r.json();
+  });
+  promise.catch(() => dataCache.delete(file));
+  dataCache.set(file, { at: Date.now(), promise });
+  return promise;
+}
+
+function preloadData() {
+  for (const f of ['data/pricing.json', SOURCES.subscription.file, SOURCES.codex.file]) getJSON(f).catch(() => {});
+}
+
 async function loadPricing() {
   try {
-    const resp = await fetch(`data/pricing.json?t=${Date.now()}`);
-    if (!resp.ok) return;
-    const p = await resp.json();
+    const p = await getJSON('data/pricing.json');
     const today = localDateKey(new Date());
     // Period-level cache overrides apply from their date on and carry
     // forward, the same as scripts/pricing.py.
@@ -1358,19 +1378,12 @@ function renderCombinedStats() {
 }
 
 async function loadCombined() {
-  destroyChart();
-  let subRaw, codexRaw;
-  try {
-    const [subResp, codexResp] = await Promise.all([
-      fetch(`data/subscription_usage.json?t=${Date.now()}`),
-      fetch(`data/codex_usage.json?t=${Date.now()}`),
-    ]);
-    subRaw   = subResp.ok   ? await subResp.json()   : { data: [] };
-    codexRaw = codexResp.ok ? await codexResp.json() : { data: [] };
-  } catch (e) {
-    showEmpty();
-    return;
-  }
+  const none = () => ({ data: [] });
+  let [subRaw, codexRaw] = await Promise.all([
+    getJSON(SOURCES.subscription.file).catch(none),
+    getJSON(SOURCES.codex.file).catch(none),
+  ]);
+  if (source !== 'combined') return;  // tab changed while loading
 
   codexRaw = filterExcludedModels(codexRaw, CODEX_EXCLUDED_MODELS);
 
@@ -1591,21 +1604,21 @@ async function rebuildViaHelper() {
 // ---- Data loading ----
 
 async function loadSource() {
+  const wanted = source;
+  // Start the data download alongside pricing, not after it.
+  if (wanted !== 'combined') getJSON(SOURCES[wanted].file).catch(() => {});
   await loadPricing();
+  if (source !== wanted) return;
   if (source === 'combined') return loadCombined();
 
-  destroyChart();
   let raw;
   try {
-    // Cache-bust so a refresh always pulls the newest published data
-    // rather than a stale CDN/browser copy.
-    const resp = await fetch(`${SOURCES[source].file}?t=${Date.now()}`);
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    raw = await resp.json();
+    raw = await getJSON(SOURCES[wanted].file);
   } catch (e) {
-    showEmpty();
+    if (source === wanted) showEmpty();
     return;
   }
+  if (source !== wanted) return;  // tab changed while loading
 
   if (source === 'codex') raw = filterExcludedModels(raw, CODEX_EXCLUDED_MODELS);
 
@@ -1638,6 +1651,14 @@ async function loadSource() {
 }
 
 // ---- Init ----
+
+// The visible data without its build time, to tell a real change from a rebuild.
+async function dataSignature() {
+  const files = source === 'combined'
+    ? [SOURCES.subscription.file, SOURCES.codex.file] : [SOURCES[source].file];
+  const raws = await Promise.all(files.map(f => getJSON(f).catch(() => null)));
+  return JSON.stringify(raws.map(r => r && r.data));
+}
 
 function init() {
   // Source switching (Claude Code, Codex, Combined)
@@ -1698,6 +1719,7 @@ function init() {
     try {
       outcome = await rebuildViaHelper();
     } catch { outcome = 'failed'; }
+    dataCache.clear();
     await loadSource();
     const note = {
       unreachable: ' (rebuild helper BLOCKED by this browser; reloaded published data only)',
@@ -1725,7 +1747,9 @@ function init() {
       btn.classList.add('spinning');
       try {
         await fetchTimeout('/refresh?mode=local', 120000, { method: 'POST' });
-        await loadSource();
+        const before = await dataSignature();
+        dataCache.clear();
+        if (await dataSignature() !== before) await loadSource();
       } catch {}
       btn.classList.remove('spinning');
     };
@@ -1740,6 +1764,7 @@ function init() {
     const LIVE_SOURCES = new Set(['subscription', 'codex']);
 
     const liveTick = async () => {
+      if (document.hidden) return;
       // Showing another tab's live number while viewing an unrelated tab
       // reads as if it were that tab's own number, which it isn't. Pin
       // the source this tick is for and re-check after the await too,
@@ -1773,7 +1798,16 @@ function init() {
   }
 }
 
-init();
+preloadData();  // starts while Chart.js is still loading
+
+document.addEventListener('DOMContentLoaded', () => {
+  if (window.Chart) {
+    // Chart.js defaults to 1000 ms; shorter feels snappier.
+    Chart.defaults.animation = matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? false : { ...Chart.defaults.animation, duration: 250 };
+  }
+  init();
+});
 </script>
 </body>
 </html>
